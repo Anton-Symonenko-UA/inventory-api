@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** done
 
 Spec: `.scratch/auth/spec.md` (sections Passwords, Validation rules, Modules: Password hashing, Employees, CLI; Testing seam 3).
 

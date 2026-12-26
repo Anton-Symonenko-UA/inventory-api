@@ -4,7 +4,7 @@
 
 **Blocked by:** 02 (Bootstrap the first admin from the command line).
 
-**Status:** ready-for-agent
+**Status:** done
 
 Spec: `.scratch/auth/spec.md` (sections Authentication mechanism, Modules: Sessions, Auth middleware, App factory; API contract; Testing seam 1).
 

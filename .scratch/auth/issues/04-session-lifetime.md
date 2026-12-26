@@ -4,7 +4,7 @@
 
 **Blocked by:** 03 (Login, current Employee, and protection by default).
 
-**Status:** ready-for-agent
+**Status:** done
 
 Spec: `.scratch/auth/spec.md` (section Authentication mechanism; Testing seams 1 and 2).
 

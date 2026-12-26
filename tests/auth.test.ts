@@ -1,7 +1,12 @@
 import request from "supertest";
 import { describe, expect, it } from "vitest";
 import { bootstrapFirstAdmin } from "../src/employees.js";
-import { ADMIN_USERNAME, createTestApp, loginAsAdmin } from "./helpers.js";
+import {
+  ADMIN_PASSWORD,
+  ADMIN_USERNAME,
+  createTestApp,
+  loginAsAdmin,
+} from "./helpers.js";
 
 const LOGIN_TIME = new Date("2026-03-01T08:00:00.000Z");
 const fixedClock = () => new Date(LOGIN_TIME);
@@ -145,6 +150,82 @@ describe("protection by default", () => {
     const { app } = createTestApp();
 
     const res = await request(app).get("/health");
+
+    expect(res.status).toBe(200);
+  });
+});
+
+describe("session lifetime", () => {
+  const TTL_MS = 12 * 60 * 60 * 1000;
+
+  /** A clock that the test moves by hand. */
+  function movableClock(start: Date) {
+    let current = start.getTime();
+    return {
+      now: () => new Date(current),
+      set: (time: Date) => {
+        current = time.getTime();
+      },
+    };
+  }
+
+  function getMe(app: Parameters<typeof request>[0], token: string) {
+    return request(app).get("/auth/me").set("Authorization", `Bearer ${token}`);
+  }
+
+  it("refuses a token after its Session expires", async () => {
+    const clock = movableClock(LOGIN_TIME);
+    const ctx = createTestApp({ now: clock.now, sessionTtlMs: TTL_MS });
+    const token = await loginAsAdmin(ctx);
+
+    clock.set(new Date(LOGIN_TIME.getTime() + TTL_MS));
+    const res = await getMe(ctx.app, token);
+
+    expect(res.status).toBe(401);
+    expect(res.body).toEqual({ error: "Unauthorized" });
+  });
+
+  it("accepts a token just before its Session expires", async () => {
+    const clock = movableClock(LOGIN_TIME);
+    const ctx = createTestApp({ now: clock.now, sessionTtlMs: TTL_MS });
+    const token = await loginAsAdmin(ctx);
+
+    clock.set(new Date(LOGIN_TIME.getTime() + TTL_MS - 1));
+    const res = await getMe(ctx.app, token);
+
+    expect(res.status).toBe(200);
+  });
+
+  it("deletes expired Sessions at a successful login", async () => {
+    const clock = movableClock(LOGIN_TIME);
+    const ctx = createTestApp({ now: clock.now, sessionTtlMs: TTL_MS });
+    const expiredToken = await loginAsAdmin(ctx);
+
+    clock.set(new Date(LOGIN_TIME.getTime() + TTL_MS));
+    const login = await request(ctx.app)
+      .post("/auth/login")
+      .send({ username: ADMIN_USERNAME, password: ADMIN_PASSWORD });
+    expect(login.status).toBe(200);
+
+    // Back inside the first Session's lifetime: only a deleted Session is
+    // still refused here.
+    clock.set(new Date(LOGIN_TIME.getTime() + 60 * 60 * 1000));
+    const res = await getMe(ctx.app, expiredToken);
+
+    expect(res.status).toBe(401);
+  });
+
+  it("keeps live Sessions at a login", async () => {
+    const clock = movableClock(LOGIN_TIME);
+    const ctx = createTestApp({ now: clock.now, sessionTtlMs: TTL_MS });
+    const firstToken = await loginAsAdmin(ctx);
+
+    clock.set(new Date(LOGIN_TIME.getTime() + TTL_MS - 1));
+    const login = await request(ctx.app)
+      .post("/auth/login")
+      .send({ username: ADMIN_USERNAME, password: ADMIN_PASSWORD });
+    expect(login.status).toBe(200);
+    const res = await getMe(ctx.app, firstToken);
 
     expect(res.status).toBe(200);
   });

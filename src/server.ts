@@ -14,11 +14,9 @@ try {
 }
 
 const db = openDatabase(config.databasePath);
-// One shift. SESSION_TTL_HOURS replaces this constant in ticket 04.
-const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const app = createApp({
   db,
-  sessionTtlMs: SESSION_TTL_MS,
+  sessionTtlMs: config.sessionTtlHours * 60 * 60 * 1000,
   now: () => new Date(),
 });
 

@@ -18,10 +18,11 @@ const BEARER_PATTERN = /^Bearer +(\S+)$/i;
  * `res.locals.employee`, or answers 401. Mounted after the public routes and
  * before all others, so every later route, and every unknown path, needs it.
  */
-export function requireAuth(db: Database): RequestHandler {
+export function requireAuth(db: Database, now: () => Date): RequestHandler {
   return (req, res, next) => {
     const token = BEARER_PATTERN.exec(req.get("Authorization") ?? "")?.[1];
-    const employee = token === undefined ? null : resolveSession(db, token);
+    const employee =
+      token === undefined ? null : resolveSession(db, token, now());
     if (!employee) {
       res.status(401).json({ error: "Unauthorized" });
       return;

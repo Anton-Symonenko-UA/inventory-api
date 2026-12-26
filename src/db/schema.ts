@@ -15,3 +15,14 @@ export const employees = sqliteTable("employees", {
     .notNull()
     .$defaultFn(() => new Date()),
 });
+
+export const sessions = sqliteTable("sessions", {
+  id: integer("id").primaryKey(),
+  // SHA-256 of the token, base64url. The token itself is never stored.
+  tokenHash: text("token_hash").notNull().unique(),
+  employeeId: integer("employee_id")
+    .notNull()
+    .references(() => employees.id, { onDelete: "cascade" }),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+});

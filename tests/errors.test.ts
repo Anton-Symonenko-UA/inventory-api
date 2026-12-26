@@ -2,13 +2,16 @@ import express from "express";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import { errorHandler, notFoundHandler } from "../src/app.js";
-import { createTestApp } from "./helpers.js";
+import { createTestApp, loginAsAdmin } from "./helpers.js";
 
 describe("error responses", () => {
-  it("returns 404 JSON for an unknown route", async () => {
-    const { app } = createTestApp();
+  it("returns 404 JSON for an unknown route to a logged-in Employee", async () => {
+    const ctx = createTestApp();
+    const token = await loginAsAdmin(ctx);
 
-    const res = await request(app).get("/no-such-route");
+    const res = await request(ctx.app)
+      .get("/no-such-route")
+      .set("Authorization", `Bearer ${token}`);
 
     expect(res.status).toBe(404);
     expect(res.body).toEqual({ error: "Not Found" });

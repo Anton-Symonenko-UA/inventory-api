@@ -1,4 +1,5 @@
-import { hash } from "./auth/password.js";
+import { eq } from "drizzle-orm";
+import { hash, verify } from "./auth/password.js";
 import type { Database } from "./db/client.js";
 import { employees, type Role } from "./db/schema.js";
 
@@ -7,6 +8,13 @@ export interface Employee {
   username: string;
   role: Role;
 }
+
+/** The columns that make up an Employee, for selects and returning. */
+export const employeeColumns = {
+  id: employees.id,
+  username: employees.username,
+  role: employees.role,
+};
 
 export type BootstrapResult =
   | { ok: true; employee: Employee }
@@ -74,12 +82,36 @@ export async function bootstrapFirstAdmin(
     const [employee] = tx
       .insert(employees)
       .values({ username, passwordHash, role: "admin" })
-      .returning({
-        id: employees.id,
-        username: employees.username,
-        role: employees.role,
-      })
+      .returning(employeeColumns)
       .all();
     return { ok: true, employee: employee! };
   });
+}
+
+// A valid hash with the same parameters as real ones, so that login for an
+// unknown username takes about as long as for a wrong password.
+const DUMMY_PASSWORD_HASH =
+  "$argon2id$v=19$m=19456,t=2,p=1$2XGNigpU8GyufWFWk+dn/Q$qpr/4DcbwMSCX2yNxTL7s7kexpkxeW+nT0hOVNzKg6s";
+
+/**
+ * Returns the Employee whose username and password match, or null. An unknown
+ * username still runs a password verification, against a dummy hash.
+ */
+export async function verifyCredentials(
+  db: Database,
+  rawUsername: string,
+  password: string,
+): Promise<Employee | null> {
+  const [found] = db
+    .select({ employee: employeeColumns, passwordHash: employees.passwordHash })
+    .from(employees)
+    .where(eq(employees.username, normaliseUsername(rawUsername)))
+    .limit(1)
+    .all();
+  const matches = await verify(
+    password,
+    found?.passwordHash ?? DUMMY_PASSWORD_HASH,
+  );
+  if (!found || !matches) return null;
+  return found.employee;
 }

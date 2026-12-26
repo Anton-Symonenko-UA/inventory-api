@@ -1,0 +1,39 @@
+import type { RequestHandler, Response } from "express";
+import type { Database } from "../db/client.js";
+import type { Employee } from "../employees.js";
+import { resolveSession } from "../sessions.js";
+
+declare module "express-serve-static-core" {
+  interface Locals {
+    /** The current Employee, set by `requireAuth`. */
+    employee?: Employee;
+  }
+}
+
+// The auth scheme is case-insensitive (RFC 9110); the token is one word.
+const BEARER_PATTERN = /^Bearer +(\S+)$/i;
+
+/**
+ * Resolves the bearer token to the current Employee and puts it on
+ * `res.locals.employee`, or answers 401. Mounted after the public routes and
+ * before all others, so every later route, and every unknown path, needs it.
+ */
+export function requireAuth(db: Database): RequestHandler {
+  return (req, res, next) => {
+    const token = BEARER_PATTERN.exec(req.get("Authorization") ?? "")?.[1];
+    const employee = token === undefined ? null : resolveSession(db, token);
+    if (!employee) {
+      res.status(401).json({ error: "Unauthorized" });
+      return;
+    }
+    res.locals.employee = employee;
+    next();
+  };
+}
+
+/** Returns the current Employee; only for routes behind `requireAuth`. */
+export function currentEmployee(res: Response): Employee {
+  const { employee } = res.locals;
+  if (!employee) throw new Error("requireAuth must run before this route.");
+  return employee;
+}

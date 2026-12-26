@@ -4,30 +4,63 @@ import express, {
   type RequestHandler,
 } from "express";
 import type { Database } from "./db/client.js";
+import { requireAuth } from "./auth/middleware.js";
+import { protectedAuthRouter, publicAuthRouter } from "./routes/auth.js";
 import { healthRouter } from "./routes/health.js";
 
 export interface AppDependencies {
   db: Database;
+  /** Session lifetime in milliseconds. */
+  sessionTtlMs: number;
+  /** The clock; tests inject a fixed one. */
+  now: () => Date;
 }
 
 export const notFoundHandler: RequestHandler = (_req, res) => {
   res.status(404).json({ error: "Not Found" });
 };
 
+/**
+ * True for a client error from body parsing (malformed JSON, body too large):
+ * it carries a 4xx status and a message that is safe to show.
+ */
+function isExposedClientError(
+  err: unknown,
+): err is Error & { status: number; expose: true } {
+  if (!(err instanceof Error)) return false;
+  const { status, expose } = err as { status?: unknown; expose?: unknown };
+  return (
+    typeof status === "number" &&
+    status >= 400 &&
+    status < 500 &&
+    expose === true
+  );
+}
+
 export const errorHandler: ErrorRequestHandler = (err, _req, res, next) => {
   if (res.headersSent) {
     next(err);
+    return;
+  }
+  if (isExposedClientError(err)) {
+    res.status(err.status).json({ error: err.message });
     return;
   }
   console.error(err);
   res.status(500).json({ error: "Internal Server Error" });
 };
 
-export function createApp({ db }: AppDependencies): Express {
+export function createApp({ db, sessionTtlMs, now }: AppDependencies): Express {
   const app = express();
   app.disable("x-powered-by");
 
+  // Public routes.
   app.use(healthRouter(db));
+  app.use(publicAuthRouter(db, { ttlMs: sessionTtlMs, now }));
+
+  // Everything below, unknown paths included, needs a valid Session.
+  app.use(requireAuth(db));
+  app.use(protectedAuthRouter());
 
   app.use(notFoundHandler);
   app.use(errorHandler);

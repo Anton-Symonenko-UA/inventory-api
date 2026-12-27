@@ -3,16 +3,7 @@ import { requireRole } from "../auth/middleware.js";
 import type { Database } from "../db/client.js";
 import { ROLES, type Role } from "../db/schema.js";
 import { changeRole, createEmployee, listEmployees } from "../employees.js";
-
-/**
- * Returns the id in a path parameter, or 0, which no Employee has, when it is
- * not a plain positive integer. Number() alone would read "1.0" or "0x1" as 1.
- */
-function parseId(param: unknown): number {
-  return typeof param === "string" && /^[1-9]\d*$/.test(param)
-    ? Number(param)
-    : 0;
-}
+import { parseId } from "./params.js";
 
 function isRole(value: unknown): value is Role {
   return (ROLES as readonly unknown[]).includes(value);

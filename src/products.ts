@@ -1,5 +1,6 @@
 import type { Database } from "./db/client.js";
 import { products, type Unit } from "./db/schema.js";
+import { stockByProduct } from "./movements.js";
 
 export interface Product {
   id: number;
@@ -39,9 +40,7 @@ const productColumns = {
 
 type ProductRow = Pick<Product, keyof typeof productColumns>;
 
-function toProduct(row: ProductRow): Product {
-  // There are no Movements yet, so every Product has Stock 0.
-  const stock = 0;
+function toProduct(row: ProductRow, stock: number): Product {
   return { ...row, stock, needsReorder: stock <= REORDER_THRESHOLD };
 }
 
@@ -94,15 +93,17 @@ export function createProduct(
   if (!row) {
     return { ok: false, error: "sku_taken", message: "SKU is already taken." };
   }
-  return { ok: true, product: toProduct(row) };
+  // A new Product has no Movements yet.
+  return { ok: true, product: toProduct(row, 0) };
 }
 
 /** Returns every Product, ordered by SKU in the Ukrainian alphabet. */
 export function listProducts(db: Database): Product[] {
+  const stock = stockByProduct(db);
   return db
     .select(productColumns)
     .from(products)
     .all()
     .sort((a, b) => skuCollator.compare(a.sku, b.sku))
-    .map(toProduct);
+    .map((row) => toProduct(row, stock.get(row.id) ?? 0));
 }

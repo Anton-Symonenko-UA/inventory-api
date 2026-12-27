@@ -6,6 +6,7 @@ import express, {
 import type { Database } from "./db/client.js";
 import { requireAuth } from "./auth/middleware.js";
 import { protectedAuthRouter, publicAuthRouter } from "./routes/auth.js";
+import { employeesRouter } from "./routes/employees.js";
 import { healthRouter } from "./routes/health.js";
 
 export interface AppDependencies {
@@ -24,9 +25,7 @@ export const notFoundHandler: RequestHandler = (_req, res) => {
  * True for a client error from body parsing (malformed JSON, body too large):
  * it carries a 4xx status and a message that is safe to show.
  */
-function isExposedClientError(
-  err: unknown,
-): err is Error & { status: number; expose: true } {
+function isExposedClientError(err: unknown): err is Error {
   if (!(err instanceof Error)) return false;
   const { status, expose } = err as { status?: unknown; expose?: unknown };
   return (
@@ -43,7 +42,8 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, next) => {
     return;
   }
   if (isExposedClientError(err)) {
-    res.status(err.status).json({ error: err.message });
+    // The API contract has one status for a bad body: 400, not 413 or 415.
+    res.status(400).json({ error: err.message });
     return;
   }
   console.error(err);
@@ -61,6 +61,7 @@ export function createApp({ db, sessionTtlMs, now }: AppDependencies): Express {
   // Everything below, unknown paths included, needs a valid Session.
   app.use(requireAuth(db, now));
   app.use(protectedAuthRouter(db));
+  app.use(employeesRouter(db));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

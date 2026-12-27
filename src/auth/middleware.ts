@@ -1,5 +1,6 @@
 import type { RequestHandler, Response } from "express";
 import type { Database } from "../db/client.js";
+import type { Role } from "../db/schema.js";
 import type { Employee } from "../employees.js";
 import { resolveSession } from "../sessions.js";
 
@@ -40,6 +41,20 @@ export function currentEmployee(res: Response): Employee {
   const { employee } = res.locals;
   if (!employee) throw new Error("requireAuth must run before this route.");
   return employee;
+}
+
+/**
+ * Lets only Employees with the given role through; answers 403 to others. Put
+ * it on each route that needs it, behind `requireAuth`.
+ */
+export function requireRole(role: Role): RequestHandler {
+  return (_req, res, next) => {
+    if (currentEmployee(res).role !== role) {
+      res.status(403).json({ error: "Forbidden" });
+      return;
+    }
+    next();
+  };
 }
 
 /** Returns the current Session's token; only for routes behind `requireAuth`. */

@@ -35,4 +35,34 @@ describe("error responses", () => {
     expect(res.text).not.toContain("secret detail");
     consoleError.mockRestore();
   });
+
+  describe.each(["/auth/login", "/employees"])("POST %s", (path) => {
+    it("answers 400 for a body that is too large", async () => {
+      const ctx = createTestApp();
+      const token = await loginAsAdmin(ctx);
+
+      const res = await request(ctx.app)
+        .post(path)
+        .set("Authorization", `Bearer ${token}`)
+        // The default limit of express.json() is 100 KB.
+        .send({ username: "x".repeat(200_000), password: "battery staple" });
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: "request entity too large" });
+    });
+
+    it("answers 400 for an unsupported charset", async () => {
+      const ctx = createTestApp();
+      const token = await loginAsAdmin(ctx);
+
+      const res = await request(ctx.app)
+        .post(path)
+        .set("Authorization", `Bearer ${token}`)
+        .set("Content-Type", "application/json; charset=foo")
+        .send("{}");
+
+      expect(res.status).toBe(400);
+      expect(res.body).toEqual({ error: expect.any(String) });
+    });
+  });
 });

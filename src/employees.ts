@@ -20,6 +20,10 @@ export type BootstrapResult =
   | { ok: true; employee: Employee }
   | { ok: false; error: "invalid_input" | "employees_exist"; message: string };
 
+export type CreateEmployeeResult =
+  | { ok: true; employee: Employee }
+  | { ok: false; error: "invalid_input" | "username_taken"; message: string };
+
 const USERNAME_PATTERN = /^[a-z0-9._-]{3,32}$/;
 const PASSWORD_MIN = 8;
 const PASSWORD_MAX = 128;
@@ -86,6 +90,43 @@ export async function bootstrapFirstAdmin(
       .all();
     return { ok: true, employee: employee! };
   });
+}
+
+/**
+ * Creates an Employee after the bootstrap, always with the role worker. Refuses
+ * a username that is already taken.
+ */
+export async function createEmployee(
+  db: Database,
+  rawUsername: string,
+  password: string,
+): Promise<CreateEmployeeResult> {
+  const username = normaliseUsername(rawUsername);
+  const invalid = validateCredentials(username, password);
+  if (invalid) return { ok: false, error: "invalid_input", message: invalid };
+
+  const passwordHash = await hash(password);
+
+  // The unique constraint decides, so two requests at once cannot both pass.
+  const [employee] = db
+    .insert(employees)
+    .values({ username, passwordHash, role: "worker" })
+    .onConflictDoNothing({ target: employees.username })
+    .returning(employeeColumns)
+    .all();
+  if (!employee) {
+    return {
+      ok: false,
+      error: "username_taken",
+      message: "Username is already taken.",
+    };
+  }
+  return { ok: true, employee };
+}
+
+/** Returns every Employee, ordered by id. */
+export function listEmployees(db: Database): Employee[] {
+  return db.select(employeeColumns).from(employees).orderBy(employees.id).all();
 }
 
 // A valid hash with the same parameters as real ones, so that login for an

@@ -72,7 +72,7 @@ Admins keep the list of Products. Every Employee records Receipts when goods arr
 ### Validation rules
 
 - **Name**: required, trimmed, 1 to 200 characters. Names may repeat.
-- **SKU**: required, trimmed and upper-cased before it is stored and compared, 1 to 64 characters, no whitespace inside. Cyrillic letters are allowed. Unique among Products that are not deleted.
+- **SKU**: required, trimmed, upper-cased and converted to Unicode NFC before it is stored and compared, 1 to 64 characters, no whitespace inside. Cyrillic letters are allowed. Unique among Products that are not deleted.
 - **Unit of measure**: one of `pcs`, `kg`, `l`, `m`.
 - **Quantity**: a JSON number greater than 0 and at most 1,000,000. At most two decimal places for `kg`, `l` and `m`; whole numbers only for `pcs`. An invalid quantity is refused, never rounded. The check must accept every valid two-decimal number, although some of them, such as 0.07, are not exact when multiplied by 100 in floating point.
 - **Note**: optional, trimmed, at most 500 characters. A missing or empty note is stored and returned as `null`.
@@ -114,6 +114,8 @@ Errors have the body `{ error: string }`:
 - `403`: a worker calls an admin-only endpoint.
 - `404`: the Product does not exist, or it is deleted. The history of a deleted Product still answers `200`.
 - `409`: the SKU is taken; an Issue exceeds the Stock (the message names the current Stock); a Product with Stock is deleted; the unit is changed after the first Movement. Sending the current unit again is not a change.
+
+Products are ordered by SKU in the Ukrainian alphabet (the `uk` locale), not by character code: `Г`, `Ґ`, `Д` and `И`, `І`, `Ї`, `Й`. Cyrillic letters come before Latin ones. Digits are compared one by one, so `A-10` comes before `A-2`.
 
 ## Testing Decisions
 

@@ -8,6 +8,7 @@ import { requireAuth } from "./auth/middleware.js";
 import { protectedAuthRouter, publicAuthRouter } from "./routes/auth.js";
 import { employeesRouter } from "./routes/employees.js";
 import { healthRouter } from "./routes/health.js";
+import { productsRouter } from "./routes/products.js";
 
 export interface AppDependencies {
   db: Database;
@@ -63,6 +64,7 @@ export function createApp({ db, sessionTtlMs, now }: AppDependencies): Express {
   app.use(requireAuth(db, now));
   app.use(protectedAuthRouter(db));
   app.use(employeesRouter(db));
+  app.use(productsRouter(db, now));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

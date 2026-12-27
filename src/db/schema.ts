@@ -1,8 +1,17 @@
 // Drizzle table definitions.
-import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { isNull } from "drizzle-orm";
+import {
+  integer,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
 
 export const ROLES = ["admin", "worker"] as const;
 export type Role = (typeof ROLES)[number];
+
+export const UNITS = ["pcs", "kg", "l", "m"] as const;
+export type Unit = (typeof UNITS)[number];
 
 export const employees = sqliteTable("employees", {
   id: integer("id").primaryKey(),
@@ -26,3 +35,23 @@ export const sessions = sqliteTable("sessions", {
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
   expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
 });
+
+export const products = sqliteTable(
+  "products",
+  {
+    id: integer("id").primaryKey(),
+    name: text("name").notNull(),
+    // Stored normalised: trimmed and upper-cased.
+    sku: text("sku").notNull(),
+    unit: text("unit", { enum: UNITS }).notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    // Null while the Product is not deleted.
+    deletedAt: integer("deleted_at", { mode: "timestamp_ms" }),
+  },
+  // The SKU of a deleted Product can be given to a new one.
+  (table) => [
+    uniqueIndex("products_sku_unique")
+      .on(table.sku)
+      .where(isNull(table.deletedAt)),
+  ],
+);

@@ -4,6 +4,8 @@
 
 Issues live as local markdown files under `.scratch/<feature>/`. See `docs/agents/issue-tracker.md`.
 
+Do not read the spec of a finished feature (`Status: done` in `.scratch/<feature>/spec.md`) unless I ask. Check the status with `grep -m1 '^Status:' .scratch/<feature>/spec.md` before you open a spec. For how a finished feature works, read the code, `GLOSSARY.md` and `docs/adr/`.
+
 ### Triage labels
 
 Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.

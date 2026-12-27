@@ -22,8 +22,8 @@ export const notFoundHandler: RequestHandler = (_req, res) => {
 };
 
 /**
- * True for a client error from body parsing (malformed JSON, body too large):
- * it carries a 4xx status and a message that is safe to show.
+ * True for a client error from body parsing (malformed JSON, body too large)
+ * or from decoding a path parameter: its message is safe to show.
  */
 function isExposedClientError(err: unknown): err is Error {
   if (!(err instanceof Error)) return false;
@@ -32,7 +32,8 @@ function isExposedClientError(err: unknown): err is Error {
     typeof status === "number" &&
     status >= 400 &&
     status < 500 &&
-    expose === true
+    // The router sets no `expose` for a path parameter that it cannot decode.
+    (expose === true || err instanceof URIError)
   );
 }
 
@@ -42,7 +43,7 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, next) => {
     return;
   }
   if (isExposedClientError(err)) {
-    // The API contract has one status for a bad body: 400, not 413 or 415.
+    // The API contract has one status for bad input: 400, not 413 or 415.
     res.status(400).json({ error: err.message });
     return;
   }

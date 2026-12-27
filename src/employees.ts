@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { hash, verify } from "./auth/password.js";
 import type { Database } from "./db/client.js";
 import { employees, type Role } from "./db/schema.js";
@@ -23,6 +23,10 @@ export type BootstrapResult =
 export type CreateEmployeeResult =
   | { ok: true; employee: Employee }
   | { ok: false; error: "invalid_input" | "username_taken"; message: string };
+
+export type ChangeRoleResult =
+  | { ok: true; employee: Employee }
+  | { ok: false; error: "not_found" | "last_admin"; message: string };
 
 const USERNAME_PATTERN = /^[a-z0-9._-]{3,32}$/;
 const PASSWORD_MIN = 8;
@@ -127,6 +131,46 @@ export async function createEmployee(
 /** Returns every Employee, ordered by id. */
 export function listEmployees(db: Database): Employee[] {
   return db.select(employeeColumns).from(employees).orderBy(employees.id).all();
+}
+
+/**
+ * Changes the role of an Employee. Refuses to demote the last admin. The checks
+ * and the update run in one transaction.
+ */
+export function changeRole(
+  db: Database,
+  id: number,
+  role: Role,
+): ChangeRoleResult {
+  return db.transaction((tx): ChangeRoleResult => {
+    const [employee] = tx
+      .select(employeeColumns)
+      .from(employees)
+      .where(eq(employees.id, id))
+      .all();
+    if (!employee) {
+      return { ok: false, error: "not_found", message: "Employee not found." };
+    }
+
+    if (employee.role === "admin" && role !== "admin") {
+      const otherAdmins = tx
+        .select({ id: employees.id })
+        .from(employees)
+        .where(and(eq(employees.role, "admin"), ne(employees.id, id)))
+        .limit(1)
+        .all();
+      if (otherAdmins.length === 0) {
+        return {
+          ok: false,
+          error: "last_admin",
+          message: "The last admin cannot lose the role.",
+        };
+      }
+    }
+
+    tx.update(employees).set({ role }).where(eq(employees.id, id)).run();
+    return { ok: true, employee: { ...employee, role } };
+  });
 }
 
 // A valid hash with the same parameters as real ones, so that login for an

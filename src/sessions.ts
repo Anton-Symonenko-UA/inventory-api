@@ -65,3 +65,10 @@ export function resolveSession(
     .all();
   return employee ?? null;
 }
+
+/** Ends the Session of a token at once. Other Sessions are not affected. */
+export function endSession(db: Database, token: string): void {
+  db.delete(sessions)
+    .where(eq(sessions.tokenHash, hashToken(token)))
+    .run();
+}

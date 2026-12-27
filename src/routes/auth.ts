@@ -1,8 +1,8 @@
 import express, { Router } from "express";
-import { currentEmployee } from "../auth/middleware.js";
+import { currentEmployee, currentSessionToken } from "../auth/middleware.js";
 import type { Database } from "../db/client.js";
 import { verifyCredentials } from "../employees.js";
-import { startSession, type SessionOptions } from "../sessions.js";
+import { endSession, startSession, type SessionOptions } from "../sessions.js";
 
 /** Public routes: POST /auth/login. */
 export function publicAuthRouter(
@@ -33,13 +33,18 @@ export function publicAuthRouter(
   return router;
 }
 
-/** Routes for any logged-in Employee: GET /auth/me. */
-export function protectedAuthRouter(): Router {
+/** Routes for any logged-in Employee: GET /auth/me, POST /auth/logout. */
+export function protectedAuthRouter(db: Database): Router {
   const router = Router();
 
   router.get("/auth/me", (_req, res) => {
     const { id, username, role } = currentEmployee(res);
     res.status(200).json({ id, username, role });
+  });
+
+  router.post("/auth/logout", (_req, res) => {
+    endSession(db, currentSessionToken(res));
+    res.status(204).end();
   });
 
   return router;

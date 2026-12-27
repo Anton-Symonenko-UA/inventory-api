@@ -60,7 +60,7 @@ export function createApp({ db, sessionTtlMs, now }: AppDependencies): Express {
 
   // Everything below, unknown paths included, needs a valid Session.
   app.use(requireAuth(db, now));
-  app.use(protectedAuthRouter());
+  app.use(protectedAuthRouter(db));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

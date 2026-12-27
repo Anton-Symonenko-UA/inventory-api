@@ -106,6 +106,53 @@ describe("GET /auth/me", () => {
   });
 });
 
+describe("POST /auth/logout", () => {
+  it("ends the Session, so its token is refused at once", async () => {
+    const ctx = createTestApp();
+    const token = await loginAsAdmin(ctx);
+
+    const logout = await request(ctx.app)
+      .post("/auth/logout")
+      .set("Authorization", `Bearer ${token}`);
+    expect(logout.status).toBe(204);
+    expect(logout.text).toBe("");
+
+    const me = await request(ctx.app)
+      .get("/auth/me")
+      .set("Authorization", `Bearer ${token}`);
+    expect(me.status).toBe(401);
+    expect(me.body).toEqual({ error: "Unauthorized" });
+  });
+
+  it("keeps another Session of the same Employee", async () => {
+    const ctx = createTestApp();
+    const token = await loginAsAdmin(ctx);
+    const otherLogin = await request(ctx.app)
+      .post("/auth/login")
+      .send({ username: ADMIN_USERNAME, password: ADMIN_PASSWORD });
+    expect(otherLogin.status).toBe(200);
+
+    const logout = await request(ctx.app)
+      .post("/auth/logout")
+      .set("Authorization", `Bearer ${token}`);
+    expect(logout.status).toBe(204);
+
+    const me = await request(ctx.app)
+      .get("/auth/me")
+      .set("Authorization", `Bearer ${otherLogin.body.token}`);
+    expect(me.status).toBe(200);
+  });
+
+  it("answers 401 without a valid token", async () => {
+    const { app } = createTestApp();
+
+    const res = await request(app).post("/auth/logout");
+
+    expect(res.status).toBe(401);
+    expect(res.body).toEqual({ error: "Unauthorized" });
+  });
+});
+
 describe("protection by default", () => {
   it.each([
     ["no Authorization header", undefined],

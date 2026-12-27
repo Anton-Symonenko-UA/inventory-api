@@ -7,6 +7,8 @@ declare module "express-serve-static-core" {
   interface Locals {
     /** The current Employee, set by `requireAuth`. */
     employee?: Employee;
+    /** The token of the current Session, set by `requireAuth`. */
+    sessionToken?: string;
   }
 }
 
@@ -14,9 +16,9 @@ declare module "express-serve-static-core" {
 const BEARER_PATTERN = /^Bearer +(\S+)$/i;
 
 /**
- * Resolves the bearer token to the current Employee and puts it on
- * `res.locals.employee`, or answers 401. Mounted after the public routes and
- * before all others, so every later route, and every unknown path, needs it.
+ * Resolves the bearer token to the current Employee and puts both on
+ * `res.locals`, or answers 401. Mounted after the public routes and before all
+ * others, so every later route, and every unknown path, needs it.
  */
 export function requireAuth(db: Database, now: () => Date): RequestHandler {
   return (req, res, next) => {
@@ -28,6 +30,7 @@ export function requireAuth(db: Database, now: () => Date): RequestHandler {
       return;
     }
     res.locals.employee = employee;
+    res.locals.sessionToken = token;
     next();
   };
 }
@@ -37,4 +40,11 @@ export function currentEmployee(res: Response): Employee {
   const { employee } = res.locals;
   if (!employee) throw new Error("requireAuth must run before this route.");
   return employee;
+}
+
+/** Returns the current Session's token; only for routes behind `requireAuth`. */
+export function currentSessionToken(res: Response): string {
+  const { sessionToken } = res.locals;
+  if (!sessionToken) throw new Error("requireAuth must run before this route.");
+  return sessionToken;
 }

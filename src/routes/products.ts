@@ -3,7 +3,7 @@ import { currentEmployee, requireRole } from "../auth/middleware.js";
 import type { Database } from "../db/client.js";
 import { UNITS, type MovementType, type Unit } from "../db/schema.js";
 import { listMovements, recordMovement } from "../movements.js";
-import { createProduct, listProducts } from "../products.js";
+import { createProduct, listProducts, updateProduct } from "../products.js";
 import { parseId } from "./params.js";
 
 function isUnit(value: unknown): value is Unit {
@@ -16,9 +16,16 @@ const RECORD_ERROR_STATUS = {
   exceeds_stock: 409,
 } as const;
 
+const UPDATE_ERROR_STATUS = {
+  invalid_input: 400,
+  not_found: 404,
+  sku_taken: 409,
+  unit_locked: 409,
+} as const;
+
 /**
  * Routes for Products and their Movements. Any Employee may use them, except
- * POST /products, which is for an admin.
+ * POST /products and PATCH /products/:id, which are for an admin.
  */
 export function productsRouter(db: Database, now: () => Date): Router {
   const router = Router();
@@ -46,6 +53,39 @@ export function productsRouter(db: Database, now: () => Date): Router {
     }
     res.status(201).json(result.product);
   });
+
+  router.patch(
+    "/products/:id",
+    requireRole("admin"),
+    express.json(),
+    (req, res) => {
+      const { name, sku, unit } = (req.body ?? {}) as Record<string, unknown>;
+      if (
+        (name === undefined && sku === undefined && unit === undefined) ||
+        (name !== undefined && typeof name !== "string") ||
+        (sku !== undefined && typeof sku !== "string") ||
+        (unit !== undefined && !isUnit(unit))
+      ) {
+        res.status(400).json({
+          error:
+            'Body must have at least one of { name: string, sku: string, unit: "pcs" | "kg" | "l" | "m" }.',
+        });
+        return;
+      }
+
+      const result = updateProduct(db, parseId(req.params.id), {
+        name,
+        sku,
+        unit,
+      });
+      if (!result.ok) {
+        const status = UPDATE_ERROR_STATUS[result.error];
+        res.status(status).json({ error: result.message });
+        return;
+      }
+      res.status(200).json(result.product);
+    },
+  );
 
   // Receipts and Issues differ only in the type of the Movement.
   const recordHandler =

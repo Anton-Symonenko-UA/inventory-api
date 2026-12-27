@@ -10,6 +10,33 @@ function createProduct(app: Express, token: string, body: object | undefined) {
     .send(body);
 }
 
+function editProduct(
+  app: Express,
+  token: string,
+  productId: number | string,
+  body: object | undefined,
+) {
+  return request(app)
+    .patch(`/products/${productId}`)
+    .set("Authorization", `Bearer ${token}`)
+    .send(body);
+}
+
+async function recordReceipt(
+  app: Express,
+  token: string,
+  productId: number,
+  quantity: number,
+): Promise<void> {
+  const res = await request(app)
+    .post(`/products/${productId}/receipts`)
+    .set("Authorization", `Bearer ${token}`)
+    .send({ quantity });
+  if (res.status !== 201) {
+    throw new Error(`Recording a Receipt failed with status ${res.status}.`);
+  }
+}
+
 function getProducts(app: Express, token: string) {
   return request(app).get("/products").set("Authorization", `Bearer ${token}`);
 }
@@ -207,6 +234,171 @@ describe("GET /products", () => {
   });
 });
 
+describe("PATCH /products/:id", () => {
+  const flour = { name: "Flour", sku: "FL-1", unit: "kg" };
+
+  /** Creates the Product `flour` and returns the context, a token and its id. */
+  async function setUp() {
+    const ctx = createTestApp();
+    const token = await loginAsAdmin(ctx);
+    const created = await createProduct(ctx.app, token, flour);
+    expect(created.status).toBe(201);
+    return { ...ctx, token, id: created.body.id as number };
+  }
+
+  it.each([
+    ["the name", { name: " Rye flour " }, { name: "Rye flour" }],
+    ["the SKU", { sku: " жито-1 " }, { sku: "ЖИТО-1" }],
+    ["the unit", { unit: "pcs" }, { unit: "pcs" }],
+    [
+      "every field",
+      { name: "Milk", sku: "MI-1", unit: "l" },
+      { name: "Milk", sku: "MI-1", unit: "l" },
+    ],
+  ])("changes only %s", async (_case, body, changed) => {
+    const { app, token, id } = await setUp();
+
+    const res = await editProduct(app, token, id, body);
+
+    const expected = {
+      id,
+      ...flour,
+      ...changed,
+      stock: 0,
+      needsReorder: true,
+    };
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual(expected);
+    expect((await getProducts(app, token)).body).toEqual([expected]);
+  });
+
+  it.each([
+    ["no body", undefined],
+    ["none of the three fields", { stock: 7 }],
+    ["a non-string name", { name: 1 }],
+    ["a null name", { name: null, sku: "FL-2" }],
+    ["a blank name", { name: "  " }],
+    ["a name too long", { name: "n".repeat(201) }],
+    ["a non-string SKU", { sku: 1 }],
+    ["a null SKU", { name: "Milk", sku: null }],
+    ["a blank SKU", { sku: "  " }],
+    ["a SKU too long", { sku: "s".repeat(65) }],
+    ["a space inside the SKU", { sku: "FL 1" }],
+    ["an unknown unit", { unit: "box" }],
+    ["a null unit", { name: "Milk", unit: null }],
+    ["a valid name with an invalid SKU", { name: "Milk", sku: "" }],
+  ])("answers 400 for %s, and changes nothing", async (_case, body) => {
+    const { app, token, id } = await setUp();
+
+    const res = await editProduct(app, token, id, body);
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: expect.any(String) });
+    expect((await getProducts(app, token)).body).toMatchObject([flour]);
+  });
+
+  it("answers 409 when another Product has the SKU, and changes nothing", async () => {
+    const { app, token, id } = await setUp();
+    const milk = { name: "Milk", sku: "ЖИТО-1", unit: "l" };
+    expect((await createProduct(app, token, milk)).status).toBe(201);
+
+    const res = await editProduct(app, token, id, {
+      name: "Rye flour",
+      sku: " жито-1 ",
+    });
+
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: expect.any(String) });
+    expect((await getProducts(app, token)).body).toMatchObject([milk, flour]);
+  });
+
+  it("accepts the Product's own SKU", async () => {
+    const { app, token, id } = await setUp();
+
+    const res = await editProduct(app, token, id, {
+      name: "Rye flour",
+      sku: " fl-1 ",
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ name: "Rye flour", sku: "FL-1" });
+  });
+
+  it("refuses a different unit after the first Movement, and changes nothing", async () => {
+    const { app, token, id } = await setUp();
+    await recordReceipt(app, token, id, 7.5);
+
+    const res = await editProduct(app, token, id, {
+      name: "Milk",
+      sku: "MI-1",
+      unit: "l",
+    });
+
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: expect.any(String) });
+    expect((await getProducts(app, token)).body).toMatchObject([flour]);
+  });
+
+  it("refuses a different unit when the Movements add up to no Stock", async () => {
+    const { app, token, id } = await setUp();
+    await recordReceipt(app, token, id, 2);
+    const issue = await request(app)
+      .post(`/products/${id}/issues`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({ quantity: 2 });
+    expect(issue.status).toBe(201);
+
+    const res = await editProduct(app, token, id, { unit: "l" });
+
+    expect(res.status).toBe(409);
+  });
+
+  it("changes the name and SKU after a Movement, and accepts the current unit", async () => {
+    const { app, token, id } = await setUp();
+    await recordReceipt(app, token, id, 7.5);
+
+    const res = await editProduct(app, token, id, {
+      name: "Rye flour",
+      sku: "RF-1",
+      unit: "kg",
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      id,
+      name: "Rye flour",
+      sku: "RF-1",
+      unit: "kg",
+      stock: 7.5,
+      needsReorder: false,
+    });
+  });
+
+  it("changes the unit when only another Product has Movements", async () => {
+    const { app, token, id } = await setUp();
+    const milk = { name: "Milk", sku: "MI-1", unit: "l" };
+    const other = await createProduct(app, token, milk);
+    await recordReceipt(app, token, other.body.id as number, 1);
+
+    const res = await editProduct(app, token, id, { unit: "pcs" });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ unit: "pcs", stock: 0 });
+  });
+
+  it.each(["2", "0", "abc", "1.0"])(
+    "answers 404 for the unknown Product %s",
+    async (unknownId) => {
+      const { app, token } = await setUp();
+
+      const res = await editProduct(app, token, unknownId, { name: "Milk" });
+
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ error: "Product not found." });
+    },
+  );
+});
+
 describe("access to /products", () => {
   const body = { name: "Flour", sku: "FL-1", unit: "kg" };
 
@@ -216,6 +408,7 @@ describe("access to /products", () => {
     for (const res of [
       await request(app).get("/products"),
       await request(app).post("/products").send(body),
+      await request(app).patch("/products/1").send(body),
     ]) {
       expect(res.status).toBe(401);
       expect(res.body).toEqual({ error: "Unauthorized" });
@@ -231,5 +424,21 @@ describe("access to /products", () => {
     expect(res.status).toBe(403);
     expect(res.body).toEqual({ error: "Forbidden" });
     expect((await getProducts(ctx.app, workerToken)).body).toEqual([]);
+  });
+
+  it("answers 403 to a worker who edits a Product, and changes nothing", async () => {
+    const ctx = createTestApp();
+    const adminToken = await loginAsAdmin(ctx);
+    const workerToken = await loginAsWorker(ctx, adminToken);
+    const created = await createProduct(ctx.app, adminToken, body);
+    const id = created.body.id as number;
+
+    const res = await editProduct(ctx.app, workerToken, id, { name: "Milk" });
+
+    expect(res.status).toBe(403);
+    expect(res.body).toEqual({ error: "Forbidden" });
+    expect((await getProducts(ctx.app, workerToken)).body).toMatchObject([
+      body,
+    ]);
   });
 });

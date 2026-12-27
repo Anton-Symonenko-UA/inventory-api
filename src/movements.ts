@@ -92,6 +92,23 @@ function stockHundredths(db: Queryable, productId: number): number {
   return row?.hundredths ?? 0;
 }
 
+/** Returns the Stock of one Product, which is 0 without Movements. */
+export function productStock(db: Queryable, productId: number): number {
+  return fromHundredths(stockHundredths(db, productId));
+}
+
+/** Returns true when a Product has at least one Movement. */
+export function hasMovements(db: Queryable, productId: number): boolean {
+  return (
+    db
+      .select({ id: movements.id })
+      .from(movements)
+      .where(eq(movements.productId, productId))
+      .limit(1)
+      .all().length > 0
+  );
+}
+
 /**
  * Records a Receipt or an Issue of a Product by an Employee. Refuses an
  * Issue that is larger than the Stock. The checks and the insert run in one

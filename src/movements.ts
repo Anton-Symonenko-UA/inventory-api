@@ -58,7 +58,7 @@ export function fromHundredths(hundredths: number): number {
   return hundredths / 100;
 }
 
-const PRODUCT_NOT_FOUND = {
+export const PRODUCT_NOT_FOUND = {
   ok: false,
   error: "not_found",
   message: "Product not found.",
@@ -67,10 +67,13 @@ const PRODUCT_NOT_FOUND = {
 // The database or a transaction on it.
 type Queryable = Pick<Database, "select">;
 
-/** Returns the unit of a Product, or undefined for an unknown one. */
-function findProduct(db: Queryable, id: number): { unit: Unit } | undefined {
+/** Returns a Product, deleted or not, or undefined for an unknown one. */
+function findProduct(
+  db: Queryable,
+  id: number,
+): { unit: Unit; deletedAt: Date | null } | undefined {
   const [product] = db
-    .select({ unit: products.unit })
+    .select({ unit: products.unit, deletedAt: products.deletedAt })
     .from(products)
     .where(eq(products.id, id))
     .all();
@@ -110,9 +113,9 @@ export function hasMovements(db: Queryable, productId: number): boolean {
 }
 
 /**
- * Records a Receipt or an Issue of a Product by an Employee. Refuses an
- * Issue that is larger than the Stock. The checks and the insert run in one
- * transaction, so two Issues at once cannot take the same goods.
+ * Records a Receipt or an Issue of a Product by an Employee. Refuses a deleted
+ * Product and an Issue that is larger than the Stock. The checks and the insert
+ * run in one transaction, so two Issues at once cannot take the same goods.
  */
 export function recordMovement(
   db: Database,
@@ -135,7 +138,7 @@ export function recordMovement(
 
   return db.transaction((tx): RecordMovementResult => {
     const product = findProduct(tx, productId);
-    if (!product) return PRODUCT_NOT_FOUND;
+    if (!product || product.deletedAt) return PRODUCT_NOT_FOUND;
 
     const quantityHundredths = toHundredths(input.quantity, product.unit);
     if (quantityHundredths === null) {
@@ -187,7 +190,7 @@ export function recordMovement(
   });
 }
 
-/** Returns every Movement of a Product, newest first. */
+/** Returns every Movement of a Product, deleted or not, newest first. */
 export function listMovements(
   db: Database,
   productId: number,

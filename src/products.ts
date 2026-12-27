@@ -1,7 +1,12 @@
-import { and, eq, isNull, ne } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, ne } from "drizzle-orm";
 import type { Database } from "./db/client.js";
 import { products, type Unit } from "./db/schema.js";
-import { hasMovements, productStock, stockByProduct } from "./movements.js";
+import {
+  hasMovements,
+  PRODUCT_NOT_FOUND,
+  productStock,
+  stockByProduct,
+} from "./movements.js";
 
 export interface Product {
   id: number;
@@ -29,6 +34,10 @@ export type UpdateProductResult =
       error: "invalid_input" | "not_found" | "sku_taken" | "unit_locked";
       message: string;
     };
+
+export type DeleteProductResult =
+  | { ok: true }
+  | { ok: false; error: "not_found" | "has_stock"; message: string };
 
 const SKU_TAKEN = {
   ok: false,
@@ -140,11 +149,9 @@ export function updateProduct(
     const [current] = tx
       .select(productColumns)
       .from(products)
-      .where(eq(products.id, id))
+      .where(and(eq(products.id, id), isNull(products.deletedAt)))
       .all();
-    if (!current) {
-      return { ok: false, error: "not_found", message: "Product not found." };
-    }
+    if (!current) return PRODUCT_NOT_FOUND;
 
     const name = newName ?? current.name;
     const sku = newSku ?? current.sku;
@@ -184,13 +191,59 @@ export function updateProduct(
   });
 }
 
-/** Returns every Product, ordered by SKU in the Ukrainian alphabet. */
-export function listProducts(db: Database): Product[] {
+/**
+ * Marks a Product as deleted, because its Movements must stay (ADR-0003).
+ * Refuses a Product that has Stock. The check and the update run in one
+ * transaction.
+ */
+export function deleteProduct(
+  db: Database,
+  id: number,
+  now: Date,
+): DeleteProductResult {
+  return db.transaction((tx): DeleteProductResult => {
+    const [current] = tx
+      .select({ unit: products.unit })
+      .from(products)
+      .where(and(eq(products.id, id), isNull(products.deletedAt)))
+      .all();
+    if (!current) return PRODUCT_NOT_FOUND;
+
+    const stock = productStock(tx, id);
+    if (stock > 0) {
+      return {
+        ok: false,
+        error: "has_stock",
+        message: `Product still has Stock, which is ${stock} ${current.unit}.`,
+      };
+    }
+
+    tx.update(products)
+      .set({ deletedAt: now })
+      .where(eq(products.id, id))
+      .run();
+    return { ok: true };
+  });
+}
+
+/**
+ * Returns the Products that are not deleted, or only the deleted ones, ordered
+ * by SKU in the Ukrainian alphabet.
+ */
+export function listProducts(
+  db: Database,
+  { deleted }: { deleted: boolean },
+): Product[] {
   const stock = stockByProduct(db);
   return db
     .select(productColumns)
     .from(products)
+    .where(deleted ? isNotNull(products.deletedAt) : isNull(products.deletedAt))
     .all()
     .sort((a, b) => skuCollator.compare(a.sku, b.sku))
-    .map((row) => toProduct(row, stock.get(row.id) ?? 0));
+    .map((row) => {
+      const product = toProduct(row, stock.get(row.id) ?? 0);
+      // Nobody reorders a deleted Product.
+      return deleted ? { ...product, needsReorder: false } : product;
+    });
 }

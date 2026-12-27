@@ -22,6 +22,16 @@ function editProduct(
     .send(body);
 }
 
+function deleteProduct(
+  app: Express,
+  token: string,
+  productId: number | string,
+) {
+  return request(app)
+    .delete(`/products/${productId}`)
+    .set("Authorization", `Bearer ${token}`);
+}
+
 async function recordReceipt(
   app: Express,
   token: string,
@@ -37,8 +47,25 @@ async function recordReceipt(
   }
 }
 
-function getProducts(app: Express, token: string) {
-  return request(app).get("/products").set("Authorization", `Bearer ${token}`);
+async function recordIssue(
+  app: Express,
+  token: string,
+  productId: number,
+  quantity: number,
+): Promise<void> {
+  const res = await request(app)
+    .post(`/products/${productId}/issues`)
+    .set("Authorization", `Bearer ${token}`)
+    .send({ quantity });
+  if (res.status !== 201) {
+    throw new Error(`Recording an Issue failed with status ${res.status}.`);
+  }
+}
+
+function getProducts(app: Express, token: string, query = "") {
+  return request(app)
+    .get(`/products${query}`)
+    .set("Authorization", `Bearer ${token}`);
 }
 
 describe("POST /products", () => {
@@ -399,6 +426,203 @@ describe("PATCH /products/:id", () => {
   );
 });
 
+describe("DELETE /products/:id", () => {
+  const flour = { name: "Flour", sku: "FL-1", unit: "kg" };
+
+  /** Creates the Product `flour` and returns the context, a token and its id. */
+  async function setUp() {
+    const ctx = createTestApp();
+    const token = await loginAsAdmin(ctx);
+    const created = await createProduct(ctx.app, token, flour);
+    expect(created.status).toBe(201);
+    return { ...ctx, token, id: created.body.id as number };
+  }
+
+  it("deletes only the given Product, which leaves the list", async () => {
+    const { app, token, id } = await setUp();
+    const milk = { name: "Milk", sku: "MI-1", unit: "l" };
+    expect((await createProduct(app, token, milk)).status).toBe(201);
+
+    const res = await deleteProduct(app, token, id);
+
+    expect(res.status).toBe(204);
+    expect(res.text).toBe("");
+    expect((await getProducts(app, token)).body).toMatchObject([milk]);
+  });
+
+  it("refuses a Product with Stock until all of it is issued", async () => {
+    const { app, token, id } = await setUp();
+    await recordReceipt(app, token, id, 2.5);
+    await recordIssue(app, token, id, 2.49);
+
+    const refused = await deleteProduct(app, token, id);
+
+    expect(refused.status).toBe(409);
+    expect(refused.body).toEqual({ error: expect.stringContaining("0.01 kg") });
+    expect((await getProducts(app, token)).body).toMatchObject([
+      { ...flour, stock: 0.01 },
+    ]);
+
+    await recordIssue(app, token, id, 0.01);
+    expect((await deleteProduct(app, token, id)).status).toBe(204);
+    expect((await getProducts(app, token)).body).toEqual([]);
+  });
+
+  it.each(["2", "0", "abc", "1.0"])(
+    "answers 404 for the unknown Product %s",
+    async (unknownId) => {
+      const { app, token } = await setUp();
+
+      const res = await deleteProduct(app, token, unknownId);
+
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ error: "Product not found." });
+      expect((await getProducts(app, token)).body).toHaveLength(1);
+    },
+  );
+});
+
+describe("a deleted Product", () => {
+  const flour = { name: "Flour", sku: "FL-1", unit: "kg" };
+
+  /** Creates `flour`, moves 2 kg in and out, and deletes it. */
+  async function setUp() {
+    const ctx = createTestApp();
+    const token = await loginAsAdmin(ctx);
+    const created = await createProduct(ctx.app, token, flour);
+    const id = created.body.id as number;
+    await recordReceipt(ctx.app, token, id, 2);
+    await recordIssue(ctx.app, token, id, 2);
+    expect((await deleteProduct(ctx.app, token, id)).status).toBe(204);
+    return { ...ctx, token, id };
+  }
+
+  function getMovements(app: Express, token: string, productId: number) {
+    return request(app)
+      .get(`/products/${productId}/movements`)
+      .set("Authorization", `Bearer ${token}`);
+  }
+
+  const history = [
+    { type: "issue", quantity: 2 },
+    { type: "receipt", quantity: 2 },
+  ];
+
+  it("answers 404 to a change, a deletion and new Movements", async () => {
+    const { app, token, id } = await setUp();
+    const post = (path: string) =>
+      request(app)
+        .post(`/products/${id}/${path}`)
+        .set("Authorization", `Bearer ${token}`)
+        .send({ quantity: 1 });
+
+    for (const res of [
+      await editProduct(app, token, id, { name: "Milk" }),
+      await deleteProduct(app, token, id),
+      await post("receipts"),
+      await post("issues"),
+    ]) {
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ error: "Product not found." });
+    }
+
+    const deleted = await getProducts(app, token, "?deleted=true");
+    expect(deleted.body).toMatchObject([{ ...flour, id, stock: 0 }]);
+  });
+
+  it("keeps its full history, for both roles", async () => {
+    const { app, token, id } = await setUp();
+    const workerToken = await loginAsWorker({ app }, token);
+
+    for (const employeeToken of [token, workerToken]) {
+      const res = await getMovements(app, employeeToken, id);
+
+      expect(res.status).toBe(200);
+      expect(res.body).toMatchObject(history);
+    }
+  });
+
+  it("gives its SKU to one new Product, which starts empty", async () => {
+    const { app, token, id } = await setUp();
+    const rye = { name: "Rye flour", sku: "FL-1", unit: "pcs" };
+
+    const created = await createProduct(app, token, rye);
+
+    expect(created.status).toBe(201);
+    expect(created.body).toMatchObject({ ...rye, stock: 0 });
+    const newId = created.body.id as number;
+    expect(newId).not.toBe(id);
+    expect((await getMovements(app, token, newId)).body).toEqual([]);
+    expect((await getMovements(app, token, id)).body).toMatchObject(history);
+    expect((await createProduct(app, token, rye)).status).toBe(409);
+  });
+
+  it("gives its SKU to a Product that is edited", async () => {
+    const { app, token } = await setUp();
+    const milk = { name: "Milk", sku: "MI-1", unit: "l" };
+    const other = await createProduct(app, token, milk);
+
+    const res = await editProduct(app, token, other.body.id as number, {
+      sku: "FL-1",
+    });
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ ...milk, sku: "FL-1" });
+  });
+});
+
+describe("GET /products?deleted", () => {
+  it("lists only deleted Products or only the others, for both roles", async () => {
+    const ctx = createTestApp();
+    const adminToken = await loginAsAdmin(ctx);
+    const workerToken = await loginAsWorker(ctx, adminToken);
+    const ids: number[] = [];
+    for (const sku of ["Ґ-1", "B-1", "Г-1"]) {
+      const body = { name: "Flour", sku, unit: "kg" };
+      const created = await createProduct(ctx.app, adminToken, body);
+      ids.push(created.body.id as number);
+    }
+    const [second, kept, first] = ids as [number, number, number];
+    for (const id of [second, first]) {
+      expect((await deleteProduct(ctx.app, adminToken, id)).status).toBe(204);
+    }
+
+    const flour = { name: "Flour", unit: "kg", stock: 0 };
+    for (const token of [adminToken, workerToken]) {
+      const deleted = await getProducts(ctx.app, token, "?deleted=true");
+      expect(deleted.status).toBe(200);
+      expect(deleted.body).toEqual([
+        { ...flour, id: first, sku: "Г-1", needsReorder: false },
+        { ...flour, id: second, sku: "Ґ-1", needsReorder: false },
+      ]);
+
+      for (const query of ["", "?deleted=false"]) {
+        const res = await getProducts(ctx.app, token, query);
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual([
+          { ...flour, id: kept, sku: "B-1", needsReorder: true },
+        ]);
+      }
+    }
+  });
+
+  it.each([
+    "?deleted",
+    "?deleted=",
+    "?deleted=1",
+    "?deleted=TRUE",
+    "?deleted=true&deleted=false",
+  ])("answers 400 for %s", async (query) => {
+    const ctx = createTestApp();
+    const token = await loginAsAdmin(ctx);
+
+    const res = await getProducts(ctx.app, token, query);
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: expect.any(String) });
+  });
+});
+
 describe("access to /products", () => {
   const body = { name: "Flour", sku: "FL-1", unit: "kg" };
 
@@ -409,6 +633,7 @@ describe("access to /products", () => {
       await request(app).get("/products"),
       await request(app).post("/products").send(body),
       await request(app).patch("/products/1").send(body),
+      await request(app).delete("/products/1"),
     ]) {
       expect(res.status).toBe(401);
       expect(res.body).toEqual({ error: "Unauthorized" });
@@ -434,6 +659,22 @@ describe("access to /products", () => {
     const id = created.body.id as number;
 
     const res = await editProduct(ctx.app, workerToken, id, { name: "Milk" });
+
+    expect(res.status).toBe(403);
+    expect(res.body).toEqual({ error: "Forbidden" });
+    expect((await getProducts(ctx.app, workerToken)).body).toMatchObject([
+      body,
+    ]);
+  });
+
+  it("answers 403 to a worker who deletes a Product, and deletes nothing", async () => {
+    const ctx = createTestApp();
+    const adminToken = await loginAsAdmin(ctx);
+    const workerToken = await loginAsWorker(ctx, adminToken);
+    const created = await createProduct(ctx.app, adminToken, body);
+    const id = created.body.id as number;
+
+    const res = await deleteProduct(ctx.app, workerToken, id);
 
     expect(res.status).toBe(403);
     expect(res.body).toEqual({ error: "Forbidden" });

@@ -41,5 +41,5 @@ The quantity of a Product that is in the warehouse now. It is never negative.
 _Avoid_: Balance, remainder, inventory
 
 **Low Stock**:
-Stock of 5 or less, in the Product's own unit of measure. It means that the Product needs to be reordered.
+Stock of 5 or less, in the Product's own unit of measure. It means that the Product needs to be reordered, unless the Product is deleted.
 _Avoid_: Minimum stock, shortage

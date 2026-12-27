@@ -3,7 +3,12 @@ import { currentEmployee, requireRole } from "../auth/middleware.js";
 import type { Database } from "../db/client.js";
 import { UNITS, type MovementType, type Unit } from "../db/schema.js";
 import { listMovements, recordMovement } from "../movements.js";
-import { createProduct, listProducts, updateProduct } from "../products.js";
+import {
+  createProduct,
+  deleteProduct,
+  listProducts,
+  updateProduct,
+} from "../products.js";
 import { parseId } from "./params.js";
 
 function isUnit(value: unknown): value is Unit {
@@ -23,15 +28,28 @@ const UPDATE_ERROR_STATUS = {
   unit_locked: 409,
 } as const;
 
+const DELETE_ERROR_STATUS = {
+  not_found: 404,
+  has_stock: 409,
+} as const;
+
 /**
  * Routes for Products and their Movements. Any Employee may use them, except
- * POST /products and PATCH /products/:id, which are for an admin.
+ * POST /products, PATCH /products/:id and DELETE /products/:id, which are for
+ * an admin.
  */
 export function productsRouter(db: Database, now: () => Date): Router {
   const router = Router();
 
-  router.get("/products", (_req, res) => {
-    res.status(200).json(listProducts(db));
+  router.get("/products", (req, res) => {
+    const { deleted = "false" } = req.query;
+    if (deleted !== "true" && deleted !== "false") {
+      res
+        .status(400)
+        .json({ error: 'Query parameter "deleted" must be true or false.' });
+      return;
+    }
+    res.status(200).json(listProducts(db, { deleted: deleted === "true" }));
   });
 
   // The role guard runs first, so a worker's body is not even parsed.
@@ -86,6 +104,16 @@ export function productsRouter(db: Database, now: () => Date): Router {
       res.status(200).json(result.product);
     },
   );
+
+  router.delete("/products/:id", requireRole("admin"), (req, res) => {
+    const result = deleteProduct(db, parseId(req.params.id), now());
+    if (!result.ok) {
+      const status = DELETE_ERROR_STATUS[result.error];
+      res.status(status).json({ error: result.message });
+      return;
+    }
+    res.status(204).end();
+  });
 
   // Receipts and Issues differ only in the type of the Movement.
   const recordHandler =

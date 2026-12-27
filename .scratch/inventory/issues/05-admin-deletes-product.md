@@ -4,7 +4,7 @@
 
 **Blocked by:** 03 (Employees record Issues), 04 (Admin edits a Product).
 
-**Status:** ready-for-agent
+**Status:** done
 
 Spec: `.scratch/inventory/spec.md` (Data model: Products; Behaviour; API contract: `DELETE /products/:id`, `GET /products?deleted=true`). ADR-0003.
 

@@ -4,7 +4,7 @@
 
 **Blocked by:** 01 (Admin creates Products and everyone lists them).
 
-**Status:** ready-for-agent
+**Status:** done
 
 Spec: `.scratch/inventory/spec.md` (Modules: Movements; Validation rules: Quantity, Note; Testing Decisions; Data model: Movements; Behaviour; API contract: `/receipts`, `/movements`). ADR-0003 and ADR-0004.
 

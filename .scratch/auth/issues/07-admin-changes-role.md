@@ -4,7 +4,7 @@
 
 **Blocked by:** 06 (Admin creates Employees and lists them).
 
-**Status:** ready-for-agent
+**Status:** done
 
 Spec: `.scratch/auth/spec.md` (Modules: Employees; API contract: `PATCH /employees/:id/role`).
 

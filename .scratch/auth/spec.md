@@ -1,6 +1,6 @@
 # Spec: Employee authentication and roles
 
-Status: ready-for-agent
+Status: done
 
 ## Problem Statement
 

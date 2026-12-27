@@ -4,7 +4,7 @@
 
 **Blocked by:** 02 (Employees record Receipts and see the history).
 
-**Status:** ready-for-agent
+**Status:** done
 
 Spec: `.scratch/inventory/spec.md` (Validation rules; Behaviour; API contract: `PATCH /products/:id`).
 

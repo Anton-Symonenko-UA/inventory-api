@@ -37,6 +37,18 @@ function recordReceipt(
     .send(body);
 }
 
+function recordIssue(
+  app: Express,
+  token: string,
+  productId: number | string,
+  body: object | undefined,
+) {
+  return request(app)
+    .post(`/products/${productId}/issues`)
+    .set("Authorization", `Bearer ${token}`)
+    .send(body);
+}
+
 function getMovements(app: Express, token: string, productId: number | string) {
   return request(app)
     .get(`/products/${productId}/movements`)
@@ -147,6 +159,108 @@ describe("POST /products/:id/receipts", () => {
   });
 });
 
+describe("POST /products/:id/issues", () => {
+  it("records an Issue for an admin and for a worker", async () => {
+    const ctx = createTestApp({
+      now: () => new Date("2026-03-01T08:00:00.000Z"),
+    });
+    const adminToken = await loginAsAdmin(ctx);
+    const workerToken = await loginAsWorker(ctx, adminToken);
+    const id = await createProduct(ctx.app, adminToken);
+    await recordReceipt(ctx.app, adminToken, id, { quantity: 10 });
+
+    for (const [token, username] of [
+      [adminToken, ADMIN_USERNAME],
+      [workerToken, WORKER_USERNAME],
+    ] as const) {
+      const res = await recordIssue(ctx.app, token, id, {
+        quantity: 2.5,
+        note: " Damaged ",
+      });
+
+      expect(res.status).toBe(201);
+      expect(res.body).toEqual({
+        id: expect.any(Number),
+        type: "issue",
+        quantity: 2.5,
+        note: "Damaged",
+        createdAt: "2026-03-01T08:00:00.000Z",
+        employee: { id: expect.any(Number), username },
+      });
+    }
+    // 10 - 2.5 - 2.5 is 5, which is Low Stock.
+    expect((await getProducts(ctx.app, adminToken)).body).toMatchObject([
+      { stock: 5, needsReorder: true },
+    ]);
+  });
+
+  it("accepts an Issue of the whole Stock, and leaves Stock 0", async () => {
+    const ctx = createTestApp();
+    const token = await loginAsAdmin(ctx);
+    const id = await createProduct(ctx.app, token);
+    await recordReceipt(ctx.app, token, id, { quantity: 0.1 });
+    await recordReceipt(ctx.app, token, id, { quantity: 0.2 });
+
+    const res = await recordIssue(ctx.app, token, id, { quantity: 0.3 });
+
+    expect(res.status).toBe(201);
+    expect((await getProducts(ctx.app, token)).body).toMatchObject([
+      { stock: 0, needsReorder: true },
+    ]);
+  });
+
+  it("answers 409 for an Issue 0.01 larger than the Stock, and records nothing", async () => {
+    const ctx = createTestApp();
+    const token = await loginAsAdmin(ctx);
+    const id = await createProduct(ctx.app, token);
+    // The Stock of another Product does not count.
+    const otherId = await createProduct(ctx.app, token, { sku: "X-1" });
+    await recordReceipt(ctx.app, token, otherId, { quantity: 100 });
+    await recordReceipt(ctx.app, token, id, { quantity: 10 });
+    await recordIssue(ctx.app, token, id, { quantity: 2.5 });
+    const before = await getMovements(ctx.app, token, id);
+
+    const res = await recordIssue(ctx.app, token, id, { quantity: 7.51 });
+
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: expect.stringMatching(/\b7\.5\b/) });
+    const after = await getMovements(ctx.app, token, id);
+    expect(after.body).toHaveLength(2);
+    expect(after.body).toEqual(before.body);
+  });
+
+  it.each([
+    ["no body", undefined],
+    ["a string quantity", { quantity: "1" }],
+    ["a zero quantity", { quantity: 0 }],
+    ["a negative quantity", { quantity: -1 }],
+    ["a fraction of a piece", { quantity: 0.5 }],
+    ["a note too long", { quantity: 1, note: "n".repeat(501) }],
+  ])("answers 400 for %s", async (_case, body) => {
+    const ctx = createTestApp();
+    const token = await loginAsAdmin(ctx);
+    const id = await createProduct(ctx.app, token, { unit: "pcs" });
+    await recordReceipt(ctx.app, token, id, { quantity: 10 });
+
+    const res = await recordIssue(ctx.app, token, id, body);
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: expect.any(String) });
+  });
+
+  it("answers 409 for a Product without Movements", async () => {
+    const ctx = createTestApp();
+    const token = await loginAsAdmin(ctx);
+    const id = await createProduct(ctx.app, token, { unit: "pcs" });
+
+    const res = await recordIssue(ctx.app, token, id, { quantity: 1 });
+
+    expect(res.status).toBe(409);
+    expect(res.body).toEqual({ error: expect.stringMatching(/\b0\b/) });
+    expect((await getMovements(ctx.app, token, id)).body).toEqual([]);
+  });
+});
+
 describe("Stock in GET /products", () => {
   it("is the exact sum of each Product's own Receipts", async () => {
     const ctx = createTestApp();
@@ -230,6 +344,27 @@ describe("GET /products/:id/movements", () => {
     }
   });
 
+  it("lists Receipts and Issues together, newest first", async () => {
+    let now = new Date("2026-03-01T08:00:00.000Z");
+    const ctx = createTestApp({ now: () => now });
+    const token = await loginAsAdmin(ctx);
+    const id = await createProduct(ctx.app, token);
+    await recordReceipt(ctx.app, token, id, { quantity: 3 });
+    now = new Date("2026-03-01T09:00:00.000Z");
+    await recordIssue(ctx.app, token, id, { quantity: 1, note: "Sold" });
+    now = new Date("2026-03-01T10:00:00.000Z");
+    await recordReceipt(ctx.app, token, id, { quantity: 2 });
+
+    const res = await getMovements(ctx.app, token, id);
+
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject([
+      { type: "receipt", quantity: 2 },
+      { type: "issue", quantity: 1, note: "Sold" },
+      { type: "receipt", quantity: 3 },
+    ]);
+  });
+
   it("answers an empty array for a Product without Movements", async () => {
     const ctx = createTestApp();
     const token = await loginAsAdmin(ctx);
@@ -254,6 +389,7 @@ describe("access to a Product's Movements", () => {
 
       for (const res of [
         await recordReceipt(ctx.app, token, id, { quantity: 1 }),
+        await recordIssue(ctx.app, token, id, { quantity: 1 }),
         await getMovements(ctx.app, token, id),
       ]) {
         expect(res.status).toBe(404);
@@ -269,6 +405,7 @@ describe("access to a Product's Movements", () => {
 
     for (const res of [
       await request(app).post("/products/1/receipts").send({ quantity: 1 }),
+      await request(app).post("/products/1/issues").send({ quantity: 1 }),
       await request(app).get("/products/1/movements"),
     ]) {
       expect(res.status).toBe(401);

@@ -1,14 +1,20 @@
-import express, { Router } from "express";
+import express, { Router, type RequestHandler } from "express";
 import { currentEmployee, requireRole } from "../auth/middleware.js";
 import type { Database } from "../db/client.js";
-import { UNITS, type Unit } from "../db/schema.js";
-import { listMovements, recordReceipt } from "../movements.js";
+import { UNITS, type MovementType, type Unit } from "../db/schema.js";
+import { listMovements, recordMovement } from "../movements.js";
 import { createProduct, listProducts } from "../products.js";
 import { parseId } from "./params.js";
 
 function isUnit(value: unknown): value is Unit {
   return (UNITS as readonly unknown[]).includes(value);
 }
+
+const RECORD_ERROR_STATUS = {
+  invalid_input: 400,
+  not_found: 404,
+  exceeds_stock: 409,
+} as const;
 
 /**
  * Routes for Products and their Movements. Any Employee may use them, except
@@ -41,36 +47,47 @@ export function productsRouter(db: Database, now: () => Date): Router {
     res.status(201).json(result.product);
   });
 
-  router.post("/products/:id/receipts", express.json(), (req, res) => {
-    // An author or a time in the body is ignored: the server sets both.
-    const { quantity, note = null } = (req.body ?? {}) as Record<
-      string,
-      unknown
-    >;
-    if (
-      typeof quantity !== "number" ||
-      (note !== null && typeof note !== "string")
-    ) {
-      res
-        .status(400)
-        .json({ error: "Body must be { quantity: number, note?: string }." });
-      return;
-    }
+  // Receipts and Issues differ only in the type of the Movement.
+  const recordHandler =
+    (type: MovementType): RequestHandler<{ id: string }> =>
+    (req, res) => {
+      // An author or a time in the body is ignored: the server sets both.
+      const { quantity, note = null } = (req.body ?? {}) as Record<
+        string,
+        unknown
+      >;
+      if (
+        typeof quantity !== "number" ||
+        (note !== null && typeof note !== "string")
+      ) {
+        res
+          .status(400)
+          .json({ error: "Body must be { quantity: number, note?: string }." });
+        return;
+      }
 
-    const result = recordReceipt(
-      db,
-      parseId(req.params.id),
-      { quantity, note },
-      currentEmployee(res),
-      now(),
-    );
-    if (!result.ok) {
-      const status = result.error === "not_found" ? 404 : 400;
-      res.status(status).json({ error: result.message });
-      return;
-    }
-    res.status(201).json(result.movement);
-  });
+      const result = recordMovement(
+        db,
+        type,
+        parseId(req.params.id),
+        { quantity, note },
+        currentEmployee(res),
+        now(),
+      );
+      if (!result.ok) {
+        const status = RECORD_ERROR_STATUS[result.error];
+        res.status(status).json({ error: result.message });
+        return;
+      }
+      res.status(201).json(result.movement);
+    };
+
+  router.post(
+    "/products/:id/receipts",
+    express.json(),
+    recordHandler("receipt"),
+  );
+  router.post("/products/:id/issues", express.json(), recordHandler("issue"));
 
   router.get("/products/:id/movements", (req, res) => {
     const result = listMovements(db, parseId(req.params.id));

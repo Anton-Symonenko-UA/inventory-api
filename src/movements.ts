@@ -24,9 +24,13 @@ export interface MovementInput {
   note: string | null;
 }
 
-export type RecordReceiptResult =
+export type RecordMovementResult =
   | { ok: true; movement: Movement }
-  | { ok: false; error: "invalid_input" | "not_found"; message: string };
+  | {
+      ok: false;
+      error: "invalid_input" | "not_found" | "exceeds_stock";
+      message: string;
+    };
 
 export type ListMovementsResult =
   | { ok: true; movements: Movement[] }
@@ -60,12 +64,11 @@ const PRODUCT_NOT_FOUND = {
   message: "Product not found.",
 } as const;
 
+// The database or a transaction on it.
+type Queryable = Pick<Database, "select">;
+
 /** Returns the unit of a Product, or undefined for an unknown one. */
-function findProduct(
-  // The database or a transaction on it.
-  db: Pick<Database, "select">,
-  id: number,
-): { unit: Unit } | undefined {
+function findProduct(db: Queryable, id: number): { unit: Unit } | undefined {
   const [product] = db
     .select({ unit: products.unit })
     .from(products)
@@ -74,17 +77,34 @@ function findProduct(
   return product;
 }
 
+/** Receipts minus Issues, in hundredths. It is null when there are no rows. */
+const stockSum = sql<
+  number | null
+>`sum(case when ${movements.type} = 'receipt' then ${movements.quantityHundredths} else -${movements.quantityHundredths} end)`;
+
+/** Returns the Stock of one Product, in hundredths. */
+function stockHundredths(db: Queryable, productId: number): number {
+  const [row] = db
+    .select({ hundredths: stockSum })
+    .from(movements)
+    .where(eq(movements.productId, productId))
+    .all();
+  return row?.hundredths ?? 0;
+}
+
 /**
- * Records a Receipt of a Product by an Employee. The check of the Product and
- * the insert run in one transaction.
+ * Records a Receipt or an Issue of a Product by an Employee. Refuses an
+ * Issue that is larger than the Stock. The checks and the insert run in one
+ * transaction, so two Issues at once cannot take the same goods.
  */
-export function recordReceipt(
+export function recordMovement(
   db: Database,
+  type: MovementType,
   productId: number,
   input: MovementInput,
   employee: Employee,
   now: Date,
-): RecordReceiptResult {
+): RecordMovementResult {
   // An empty note is stored as null.
   const note = input.note?.trim() || null;
   // Count characters (code points), not UTF-16 code units.
@@ -96,7 +116,7 @@ export function recordReceipt(
     };
   }
 
-  return db.transaction((tx): RecordReceiptResult => {
+  return db.transaction((tx): RecordMovementResult => {
     const product = findProduct(tx, productId);
     if (!product) return PRODUCT_NOT_FOUND;
 
@@ -113,11 +133,22 @@ export function recordReceipt(
       };
     }
 
+    if (type === "issue") {
+      const stock = stockHundredths(tx, productId);
+      if (quantityHundredths > stock) {
+        return {
+          ok: false,
+          error: "exceeds_stock",
+          message: `Issue is larger than the Stock, which is ${fromHundredths(stock)} ${product.unit}.`,
+        };
+      }
+    }
+
     const [row] = tx
       .insert(movements)
       .values({
         productId,
-        type: "receipt",
+        type,
         quantityHundredths,
         note,
         employeeId: employee.id,
@@ -129,7 +160,7 @@ export function recordReceipt(
       ok: true,
       movement: {
         id: row!.id,
-        type: "receipt",
+        type,
         quantity: fromHundredths(quantityHundredths),
         note,
         createdAt: now,
@@ -178,12 +209,12 @@ export function stockByProduct(db: Database): Map<number, number> {
   const rows = db
     .select({
       productId: movements.productId,
-      hundredths: sql<number>`sum(case when ${movements.type} = 'receipt' then ${movements.quantityHundredths} else -${movements.quantityHundredths} end)`,
+      hundredths: stockSum,
     })
     .from(movements)
     .groupBy(movements.productId)
     .all();
   return new Map(
-    rows.map((row) => [row.productId, fromHundredths(row.hundredths)]),
+    rows.map((row) => [row.productId, fromHundredths(row.hundredths ?? 0)]),
   );
 }

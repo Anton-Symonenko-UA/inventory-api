@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** done
 
 Spec: `.scratch/inventory/spec.md` (Validation rules; Data model: Products; API contract: `GET /products`, `POST /products`).
 

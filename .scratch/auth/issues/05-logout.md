@@ -4,7 +4,7 @@
 
 **Blocked by:** 03 (Login, current Employee, and protection by default).
 
-**Status:** ready-for-agent
+**Status:** done
 
 Spec: `.scratch/auth/spec.md` (API contract: `POST /auth/logout`).
 
